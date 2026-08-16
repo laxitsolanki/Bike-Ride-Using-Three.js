@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VELOCITY DRIFT — Weather-Reactive Biking Sim</title>
+<style>
+  :root{
+    --asphalt:#12151a;
+    --overcast:#5b7083;
+    --rain:#3ea8ff;
+    --sun:#ffb347;
+    --snow:#eef3f7;
+    --tire:#1a1c1f;
+    --font-display: 'Oswald', 'Arial Narrow', sans-serif;
+    --font-body: 'Inter', 'Helvetica Neue', sans-serif;
+  }
+  @font-face{ font-family:'Oswald'; src: local('Oswald'); }
+  *{ box-sizing:border-box; margin:0; padding:0; }
+  html,body{ width:100%; height:100%; overflow:hidden; background:var(--asphalt); font-family:var(--font-body); }
+  #canvas-wrap{ position:fixed; inset:0; }
+  canvas{ display:block; width:100%; height:100%; }
+
+  #hud{
+    position:fixed; inset:0; pointer-events:none;
+    display:flex; flex-direction:column; justify-content:space-between;
+    padding:22px; color:var(--snow);
+  }
+  .panel{
+    pointer-events:auto;
+    background:linear-gradient(180deg, rgba(18,21,26,0.72), rgba(18,21,26,0.55));
+    border:1px solid rgba(238,243,247,0.12);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+    border-radius:4px;
+  }
+
+  #top-row{ display:flex; justify-content:space-between; align-items:flex-start; }
+  #top-row-right{ display:flex; gap:10px; }
+  #bottom-row{ display:flex; justify-content:space-between; align-items:flex-end; }
+  #spacer{ width:180px; }
+  #grip-value{ color:var(--rain); }
+  #gear-value{ color:#c084fc; }
+
+  #mode-select{ display:flex; gap:6px; padding:8px; }
+  .mode-btn{
+    font-family:var(--font-display); letter-spacing:1px; text-transform:uppercase;
+    font-size:12px; color:rgba(238,243,247,0.6); background:transparent;
+    border:1px solid rgba(238,243,247,0.18); border-radius:2px;
+    padding:8px 14px; cursor:pointer; transition:all .15s ease;
+  }
+  .mode-btn:hover{ color:var(--snow); border-color:rgba(238,243,247,0.5); }
+  .mode-btn.active{ color:var(--asphalt); background:var(--snow); border-color:var(--snow); }
+
+  #weather-select{ display:flex; gap:6px; padding:8px; }
+  .wx-btn{
+    width:34px; height:34px; border-radius:2px; cursor:pointer;
+    border:1px solid rgba(238,243,247,0.18); background:transparent;
+    font-size:15px; display:flex; align-items:center; justify-content:center;
+    color:rgba(238,243,247,0.65);
+  }
+  .wx-btn.active{ background:var(--rain); color:var(--asphalt); border-color:var(--rain); }
+
+  #fullscreen-btn{
+    font-family:var(--font-display); letter-spacing:1px; text-transform:uppercase;
+    font-size:12px; color:var(--snow); background:rgba(238,243,247,0.08);
+    border:1px solid rgba(238,243,247,0.25); border-radius:2px;
+    padding:10px 16px; cursor:pointer;
+  }
+  #fullscreen-btn:hover{ background:rgba(238,243,247,0.18); }
+
+  #dashboard{
+    align-self:center;
+    display:flex; align-items:flex-end; gap:26px;
+    padding:16px 28px;
+  }
+  .stat{ display:flex; flex-direction:column; align-items:center; min-width:70px; }
+  .stat .value{ font-family:var(--font-display); font-size:34px; font-weight:600; line-height:1; }
+  .stat .label{ font-family:var(--font-display); font-size:10px; letter-spacing:2px; text-transform:uppercase; color:rgba(238,243,247,0.55); margin-top:4px; }
+  #speed-value{ font-size:52px; color:var(--sun); }
+
+  #condition-bar{
+    width:220px; height:6px; border-radius:3px; background:rgba(238,243,247,0.15); overflow:hidden;
+    margin-top:6px;
+  }
+  #condition-fill{ height:100%; width:100%; background:var(--rain); transition: width .3s ease, background .4s ease; }
+
+  #status-line{
+    position:absolute; bottom:130px; left:50%; transform:translateX(-50%);
+    font-family:var(--font-display); letter-spacing:1px; font-size:12px;
+    color:rgba(238,243,247,0.6); text-transform:uppercase;
+  }
+
+  #controls-hint{
+    font-family:var(--font-body); font-size:11px; color:rgba(238,243,247,0.45);
+    padding:10px 14px; align-self:flex-start;
+  }
+
+  #speed-vignette{
+    position:fixed; inset:0; pointer-events:none; opacity:0;
+    background:radial-gradient(ellipse at center, rgba(0,0,0,0) 45%, rgba(0,0,0,0.75) 100%);
+    z-index:5;
+  }
+</style>
+</head>
+<body>
+<div id="canvas-wrap"></div>
+<div id="speed-vignette"></div>
+
+<div id="hud">
+  <div id="top-row">
+    <div id="mode-select" class="panel">
+      <button class="mode-btn active" data-mode="casual">Casual</button>
+      <button class="mode-btn" data-mode="competitive">Competitive</button>
+      <button class="mode-btn" data-mode="endurance">Endurance</button>
+    </div>
+    <div id="top-row-right">
+      <div id="weather-select" class="panel">
+        <button class="wx-btn active" data-wx="clear" title="Clear">☀</button>
+        <button class="wx-btn" data-wx="rain" title="Rain">🌧</button>
+        <button class="wx-btn" data-wx="snow" title="Snow">❄</button>
+        <button class="wx-btn" data-wx="fog" title="Fog">🌫</button>
+      </div>
+      <button id="fullscreen-btn" class="panel">⛶ Fullscreen</button>
+    </div>
+  </div>
+
+  <div id="bottom-row">
+    <div id="controls-hint" class="panel">
+      W/&uarr; accelerate&nbsp;&nbsp;S/&darr; brake&nbsp;&nbsp;A D / &larr; &rarr; steer&nbsp;&nbsp;SPACE hard brake&nbsp;&nbsp;Q shift up&nbsp;&nbsp;E shift down
+    </div>
+    <div id="dashboard" class="panel">
+      <div class="stat"><div class="value" id="speed-value">0</div><div class="label">km/h</div></div>
+      <div class="stat">
+        <div class="value" id="grip-value">100%</div>
+        <div class="label">Grip</div>
+        <div id="condition-bar"><div id="condition-fill"></div></div>
+      </div>
+      <div class="stat"><div class="value" id="reserve-value">100%</div><div class="label" id="reserve-label">Stamina</div></div>
+      <div class="stat"><div class="value" id="gear-value">N</div><div class="label">Gear</div></div>
+    </div>
+    <div id="spacer"></div>
+  </div>
+</div>
+
+<div id="status-line">Casual Mode — Clear Skies</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+
+  // ---------- SCENE SETUP ----------
+  const wrap = document.getElementById('canvas-wrap');
+  const renderer = new THREE.WebGLRenderer({ antialias:true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  wrap.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const skyColors = { clear:0x8fbfe0, rain:0x53636f, snow:0xc7d3da, fog:0x8b939a };
+  scene.background = new THREE.Color(skyColors.clear);
+  scene.fog = new THREE.Fog(skyColors.clear, 60, 260);
+
+  const camera = new THREE.PerspectiveCamera(62, window.innerWidth/window.innerHeight, 0.1, 500);
+
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x223344, 0.9);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+  sun.position.set(60, 90, 30);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024,1024);
+  sun.shadow.camera.left=-120; sun.shadow.camera.right=120;
+  sun.shadow.camera.top=120; sun.shadow.camera.bottom=-120;
+  scene.add(sun);
+
+  // ---------- TERRAIN ----------
+  function noise(x,z){
+    return Math.sin(x*0.05)*Math.cos(z*0.045)*3 + Math.sin(x*0.13+z*0.09)*1.2;
+  }
+  const groundSize = 800, seg = 80;
+  const groundGeo = new THREE.PlaneGeometry(groundSize, groundSize, seg, seg);
+  groundGeo.rotateX(-Math.PI/2);
+  const gpos = groundGeo.attributes.position;
+  for(let i=0;i<gpos.count;i++){
+    const x = gpos.getX(i), z = gpos.getZ(i);
+    // keep a flat corridor near the road (|x| < 8) for rideability
+    const roadFalloff = Math.min(1, Math.max(0,(Math.abs(x)-8)/40));
+    gpos.setY(i, noise(x,z)*roadFalloff);
+  }
+  groundGeo.computeVertexNormals();
+  const groundMat = new THREE.MeshStandardMaterial({ color:0x3c5a34, roughness:1 });
+  const ground = new THREE.Mesh(groundGeo, groundMat);
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  // Road: a straight ribbon along Z with subtle width, laid slightly above terrain
+  const roadGeo = new THREE.PlaneGeometry(9, groundSize, 1, 80);
+  roadGeo.rotateX(-Math.PI/2);
+  const rpos = roadGeo.attributes.position;
+  for(let i=0;i<rpos.count;i++){
+    rpos.setY(i, 0.02);
+  }
+  const roadMat = new THREE.MeshStandardMaterial({ color:0x2b2d31, roughness:0.85 });
+  const road = new THREE.Mesh(roadGeo, roadMat);
+  road.receiveShadow = true;
+  scene.add(road);
+
+  // lane markings
+  const laneMat = new THREE.MeshBasicMaterial({ color:0xdddddd });
+  for(let z=-groundSize/2; z<groundSize/2; z+=10){
+    const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.25, 4), laneMat);
+    dash.rotation.x = -Math.PI/2;
+    dash.position.set(0, 0.03, z);
+    scene.add(dash);
+  }
+
+  // scattered trees for speed reference
+  const treeGeo = new THREE.ConeGeometry(1.4, 4, 6);
+  const trunkGeo = new THREE.CylinderGeometry(0.25,0.3,1.4,6);
+  const treeMat = new THREE.MeshStandardMaterial({ color:0x2f5c33 });
+  const trunkMat = new THREE.MeshStandardMaterial({ color:0x4a3627 });
+  const treeGroup = new THREE.Group();
+  for(let i=0;i<80;i++){
+    const side = Math.random()<0.5 ? -1:1;
+    const x = side*(10 + Math.random()*90);
+    const z = (Math.random()-0.5)*groundSize;
+    const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+    trunk.position.set(x, 0.7, z);
+    const top = new THREE.Mesh(treeGeo, treeMat);
+    top.position.set(x, 2.6, z);
+    trunk.castShadow = top.castShadow = true;
+    treeGroup.add(trunk, top);
+  }
+  scene.add(treeGroup);
+
+  // ---------- BIKE ----------
+  // bike = outer wrapper (physics position/rotation)
+  // bikeBody = inner mesh group. The model is built nose-first along -Z
+  // (headlight/cowl at negative Z, tail/seat at positive Z), which already
+  // matches forward travel direction (heading=0 moves the bike toward -Z,
+  // see updatePhysics). No extra 180° flip is applied here — that flip was
+  // the bug causing the bike to visually face away from its travel direction.
+  const bike = new THREE.Group();
+  const bikeBody = new THREE.Group();
+  bike.add(bikeBody);
+
+  // shared materials
+  const bodyMat  = new THREE.MeshStandardMaterial({ color:0xd94f30, metalness:0.5, roughness:0.35 });
+  const chromeMat= new THREE.MeshStandardMaterial({ color:0xcccccc, metalness:0.9, roughness:0.2 });
+  const blackMat = new THREE.MeshStandardMaterial({ color:0x111214, roughness:0.8 });
+  const tireMat  = new THREE.MeshStandardMaterial({ color:0x1a1a1a, roughness:0.95 });
+  const rimMat   = new THREE.MeshStandardMaterial({ color:0xaaaaaa, metalness:0.85, roughness:0.25 });
+  const seatMat  = new THREE.MeshStandardMaterial({ color:0x1c1c1c, roughness:0.9 });
+  const glassMat = new THREE.MeshStandardMaterial({ color:0x88ccff, transparent:true, opacity:0.5, roughness:0.05 });
+  const discMat  = new THREE.MeshStandardMaterial({ color:0x888888, metalness:0.8, roughness:0.3 });
+
+  function ms(geo, mat){ const m = new THREE.Mesh(geo, mat); m.castShadow=true; return m; }
+
+  // FRAME
+  const spine    = ms(new THREE.BoxGeometry(0.09,0.11,1.0), bodyMat);  spine.position.set(0,0.72,0);
+  const downTube = ms(new THREE.CylinderGeometry(0.04,0.04,0.65,6), bodyMat);
+  downTube.position.set(0,0.50,-0.32); downTube.rotation.x = Math.PI*0.28;
+  const seatStay = ms(new THREE.CylinderGeometry(0.03,0.03,0.48,6), bodyMat);
+  seatStay.position.set(0,0.64,0.46); seatStay.rotation.x = -Math.PI*0.12;
+
+  // TANK + FAIRINGS
+  const tank = ms(new THREE.BoxGeometry(0.28,0.20,0.48), bodyMat); tank.position.set(0,0.84,-0.05);
+  const cowl = ms(new THREE.BoxGeometry(0.30,0.24,0.16), bodyMat); cowl.position.set(0,0.92,-0.58);
+  const windscreen = ms(new THREE.BoxGeometry(0.26,0.18,0.04), glassMat);
+  windscreen.position.set(0,1.05,-0.57); windscreen.rotation.x=0.28;
+  const tail = ms(new THREE.BoxGeometry(0.18,0.10,0.26), bodyMat); tail.position.set(0,0.78,0.60);
+  const seat = ms(new THREE.BoxGeometry(0.22,0.06,0.40), seatMat); seat.position.set(0,0.82,0.34);
+
+  // HEADLIGHT (front, faces -Z which is the travel direction)
+  const headlight = ms(new THREE.CircleGeometry(0.07,10),
+    new THREE.MeshStandardMaterial({color:0xffffee,emissive:0xffffcc,emissiveIntensity:0.8}));
+  headlight.position.set(0,0.90,-0.68);
+
+  // HANDLEBAR
+  const hbStem = ms(new THREE.CylinderGeometry(0.025,0.025,0.20,6), chromeMat); hbStem.position.set(0,1.02,-0.50);
+  const hbBar  = ms(new THREE.CylinderGeometry(0.018,0.018,0.56,6), chromeMat);
+  hbBar.rotation.z=Math.PI/2; hbBar.position.set(0,1.12,-0.48);
+
+  // FORKS
+  [-1,1].forEach(s=>{
+    const fork = ms(new THREE.CylinderGeometry(0.025,0.020,0.68,6), chromeMat);
+    fork.position.set(s*0.10,0.52,-0.58); fork.rotation.x=-Math.PI*0.10;
+    bikeBody.add(fork);
+  });
+
+  // WHEELS — tyre upright (rotation.y=PI/2 aligns the torus hole-axis to X,
+  // i.e. the wheel's axle runs along X, so rolling spin must happen on the
+  // X axis, not Z — spinning on Z would just spin the flat face like a coin).
+  function makeWheel(z){
+    const g = new THREE.Group();
+    const tyre = ms(new THREE.TorusGeometry(0.36,0.08,8,20), tireMat);
+    tyre.rotation.y = Math.PI/2;
+    const rim = ms(new THREE.TorusGeometry(0.26,0.018,6,16), rimMat);
+    rim.rotation.y = Math.PI/2;
+    const hub = ms(new THREE.CylinderGeometry(0.05,0.05,0.08,8), rimMat);
+    hub.rotation.z = Math.PI/2;
+    g.add(tyre, rim, hub);
+    // 6 spokes — in the Y-Z plane (wheel upright, axle along X)
+    for(let i=0;i<6;i++){
+      const a = (i/6)*Math.PI*2;
+      const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.007,0.007,0.26,4), rimMat);
+      sp.rotation.z = Math.PI/2;
+      sp.position.set(0, Math.sin(a)*0.15, Math.cos(a)*0.15);
+      g.add(sp);
+    }
+    const disc = new THREE.Mesh(new THREE.TorusGeometry(0.21,0.016,5,16), discMat);
+    disc.rotation.y = Math.PI/2; disc.position.x = 0.04;
+    g.add(disc);
+    g.position.set(0, 0.36, z);
+    return g;
+  }
+  const frontWheelGrp = makeWheel(-0.70);
+  const rearWheelGrp  = makeWheel( 0.70);
+
+  // ENGINE
+  const engine  = ms(new THREE.BoxGeometry(0.26,0.26,0.36), blackMat); engine.position.set(0,0.46,-0.08);
+  const cylHead = ms(new THREE.CylinderGeometry(0.07,0.07,0.20,6), blackMat);
+  cylHead.rotation.x=Math.PI/2; cylHead.position.set(0,0.58,-0.26);
+
+  // EXHAUST
+  const ex1 = ms(new THREE.CylinderGeometry(0.026,0.020,0.50,6), chromeMat);
+  ex1.position.set(0.16,0.38,-0.16); ex1.rotation.z=Math.PI*0.18;
+  const ex2 = ms(new THREE.CylinderGeometry(0.020,0.036,0.30,6), chromeMat);
+  ex2.position.set(0.20,0.28,0.24); ex2.rotation.x=Math.PI*0.15;
+  const muffler = ms(new THREE.CylinderGeometry(0.040,0.030,0.28,8), chromeMat);
+  muffler.position.set(0.20,0.26,0.48); muffler.rotation.x=Math.PI*0.08;
+
+  // SWINGARM + PEGS
+  const swingarm = ms(new THREE.BoxGeometry(0.06,0.06,0.50), blackMat); swingarm.position.set(0,0.38,0.44);
+  [-1,1].forEach(s=>{
+    const peg=new THREE.Mesh(new THREE.BoxGeometry(0.16,0.022,0.04),chromeMat);
+    peg.position.set(s*0.22,0.38,0.16); bikeBody.add(peg);
+  });
+
+  // RIDER
+  const riderMat  = new THREE.MeshStandardMaterial({color:0x1a2a4a,roughness:0.8});
+  const helmetMat = new THREE.MeshStandardMaterial({color:0xd94f30,metalness:0.3,roughness:0.4});
+  const visorMat  = new THREE.MeshStandardMaterial({color:0x223344,transparent:true,opacity:0.7,roughness:0.1});
+
+  const hips  = ms(new THREE.BoxGeometry(0.24,0.15,0.20), riderMat); hips.position.set(0,0.95,0.28);
+  const torso = ms(new THREE.BoxGeometry(0.22,0.34,0.18), riderMat); torso.position.set(0,1.13,-0.06); torso.rotation.x=-0.52;
+  const neck  = ms(new THREE.CylinderGeometry(0.05,0.05,0.09,6), new THREE.MeshStandardMaterial({color:0xe8b48a}));
+  neck.position.set(0,1.35,-0.18);
+  const helmet= ms(new THREE.SphereGeometry(0.175,10,8), helmetMat);
+  helmet.position.set(0,1.50,-0.20); helmet.scale.set(1,1.08,1.12);
+  const visor = new THREE.Mesh(new THREE.SphereGeometry(0.178,8,6,0,Math.PI*2,0,Math.PI*0.45),visorMat);
+  visor.position.set(0,1.48,-0.22); visor.rotation.x=-0.52;
+
+  [-1,1].forEach(s=>{
+    const uArm=ms(new THREE.CylinderGeometry(0.04,0.035,0.26,6),riderMat);
+    uArm.position.set(s*0.15,1.16,-0.20); uArm.rotation.z=s*0.5; uArm.rotation.x=-0.4;
+    const fArm=ms(new THREE.CylinderGeometry(0.032,0.032,0.22,6),riderMat);
+    fArm.position.set(s*0.24,1.10,-0.42); fArm.rotation.z=s*0.28; fArm.rotation.x=0.3;
+    const thigh=ms(new THREE.CylinderGeometry(0.05,0.045,0.30,6),riderMat);
+    thigh.position.set(s*0.10,0.82,0.10); thigh.rotation.x=0.5;
+    const shin=ms(new THREE.CylinderGeometry(0.038,0.038,0.28,6),riderMat);
+    shin.position.set(s*0.11,0.60,0.22); shin.rotation.x=-0.55;
+    const boot=ms(new THREE.BoxGeometry(0.09,0.09,0.16),blackMat);
+    boot.position.set(s*0.11,0.40,0.10);
+    bikeBody.add(uArm,fArm,thigh,shin,boot);
+  });
+
+  bikeBody.add(
+    spine, downTube, seatStay, tank, cowl, windscreen, tail, seat, headlight,
+    hbStem, hbBar, engine, cylHead, ex1, ex2, muffler, swingarm,
+    frontWheelGrp, rearWheelGrp,
+    hips, torso, neck, helmet, visor
+  );
+  bike.position.set(0,0,0);
+  scene.add(bike);
+
+  // ---------- WEATHER PARTICLES ----------
+  function makeParticles(count, spread, isSnow){
+    const geo = new THREE.BufferGeometry();
+    const positions = new Float32Array(count*3);
+    for(let i=0;i<count;i++){
+      positions[i*3] = (Math.random()-0.5)*spread;
+      positions[i*3+1] = Math.random()*40;
+      positions[i*3+2] = (Math.random()-0.5)*spread;
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(positions,3));
+    const mat = new THREE.PointsMaterial({
+      color: isSnow ? 0xffffff : 0xaee3ff,
+      size: isSnow ? 0.18 : 0.09,
+      transparent:true, opacity: isSnow ? 0.9 : 0.55
+    });
+    const pts = new THREE.Points(geo, mat);
+    pts.visible = false;
+    scene.add(pts);
+    return pts;
+  }
+  const rainParticles = makeParticles(1500, 100, false);
+  const snowParticles = makeParticles(900, 100, true);
+
+  // ---------- ENGINE SOUND ----------
+  let audioCtx = null, engineOsc = null, engineGain = null, engineFilter = null;
+
+  function initAudio(){
+    if(audioCtx) return;
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    engineOsc = audioCtx.createOscillator();
+    engineOsc.type = 'sawtooth';
+    engineOsc.frequency.value = 60;
+    engineFilter = audioCtx.createBiquadFilter();
+    engineFilter.type = 'lowpass';
+    engineFilter.frequency.value = 400;
+    engineGain = audioCtx.createGain();
+    engineGain.gain.value = 0;
+    engineOsc.connect(engineFilter);
+    engineFilter.connect(engineGain);
+    engineGain.connect(audioCtx.destination);
+    engineOsc.start();
+  }
+
+  function updateEngineSound(speed, accelInput, gear){
+    if(!audioCtx) return;
+    const t = audioCtx.currentTime;
+    const idle = 55;
+    const rpm = idle + (speed / 40) * 220 + (accelInput ? 30 : 0);
+    engineOsc.frequency.setTargetAtTime(rpm, t, 0.08);
+    engineFilter.frequency.setTargetAtTime(300 + speed * 18, t, 0.1);
+    const vol = speed > 0.3 || accelInput ? 0.18 : 0.06;
+    engineGain.gain.setTargetAtTime(vol, t, 0.12);
+  }
+
+  // start audio on first user interaction
+  document.addEventListener('keydown', ()=>{ initAudio(); }, { once: true });
+
+  // ---------- GEAR SYSTEM ----------
+  // gear 0 = neutral, 1-6 = drive, -1 = reverse
+  const gearRatios = [0, 3.5, 2.2, 1.55, 1.18, 0.92, 0.75]; // index = gear number
+  const gearUpSpeeds  = [0,  7,  14,   23,   32,   41,  999]; // m/s to auto-upshift
+  const gearDownSpeeds= [0,  0,   5,   13,   20,   29,   38]; // m/s to auto-downshift
+
+  const state = {
+    mode: 'casual',
+    weather: 'clear',
+    speed: 0,        // m/s
+    steer: 0,        // current wheel angle
+    heading: 0,      // yaw
+    lateralSlip: 0,
+    stamina: 100,
+    raceTime: 90,
+    elapsed: 0,
+    gear: 0,         // 0=N, 1-6=drive, -1=reverse
+    manualGear: false,
+    shiftCooldown: 0,
+  };
+
+  const weatherProfiles = {
+    clear: { grip:1.0, maxSpeed:40, fogNear:60, fogFar:260, bg:skyColors.clear, sunIntensity:1.2 },
+    rain:  { grip:0.62, maxSpeed:32, fogNear:40, fogFar:180, bg:skyColors.rain, sunIntensity:0.6 },
+    snow:  { grip:0.5,  maxSpeed:26, fogNear:35, fogFar:160, bg:skyColors.snow, sunIntensity:0.75 },
+    fog:   { grip:0.9,  maxSpeed:36, fogNear:12, fogFar:55,  bg:skyColors.fog,  sunIntensity:0.7 },
+  };
+
+  const modeProfiles = {
+    casual:      { drainRate:0, showTimer:false, label:'Stamina' },
+    competitive: { drainRate:0, showTimer:true,  label:'Time Left' },
+    endurance:   { drainRate:1.4, showTimer:false, label:'Stamina' },
+  };
+
+  // ---------- INPUT ----------
+  const keys = {};
+  window.addEventListener('keydown', e => {
+    keys[e.code] = true;
+    if(e.code === 'KeyQ' && state.shiftCooldown <= 0){
+      state.manualGear = true;
+      state.gear = Math.min(6, state.gear < 1 ? 1 : state.gear + 1);
+      state.shiftCooldown = 0.3;
+    }
+    if(e.code === 'KeyE' && state.shiftCooldown <= 0){
+      state.manualGear = true;
+      state.gear = Math.max(-1, state.gear > 0 ? state.gear - 1 : state.gear - 1);
+      state.shiftCooldown = 0.3;
+    }
+  });
+  window.addEventListener('keyup', e => keys[e.code]=false);
+
+  // ---------- UI WIRING ----------
+  document.querySelectorAll('.mode-btn').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      document.querySelectorAll('.mode-btn').forEach(b=>b.classList.remove('active'));
+      btn.classList.add('active');
+      state.mode = btn.dataset.mode;
+      state.stamina = 100;
+      state.raceTime = 90;
+      state.elapsed = 0;
+      document.getElementById('reserve-label').textContent = modeProfiles[state.mode].label;
+      updateStatusLine();
+    });
+  });
+
+  document.querySelectorAll('.wx-btn').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      document.querySelectorAll('.wx-btn').forEach(b=>b.classList.remove('active'));
+      btn.classList.add('active');
+      state.weather = btn.dataset.wx;
+      updateStatusLine();
+    });
+  });
+
+  function updateStatusLine(){
+    const modeLabel = state.mode[0].toUpperCase()+state.mode.slice(1)+' Mode';
+    const wxLabel = { clear:'Clear Skies', rain:'Rainfall', snow:'Snowfall', fog:'Dense Fog' }[state.weather];
+    document.getElementById('status-line').textContent = modeLabel + ' — ' + wxLabel;
+  }
+
+  document.getElementById('fullscreen-btn').addEventListener('click', ()=>{
+    if(!document.fullscreenElement){
+      document.documentElement.requestFullscreen().catch(()=>{});
+    } else {
+      document.exitFullscreen();
+    }
+  });
+
+  window.addEventListener('resize', ()=>{
+    camera.aspect = window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // ---------- PHYSICS + LOOP ----------
+  const clock = new THREE.Clock();
+
+  function updateWeatherVisuals(dt){
+    const p = weatherProfiles[state.weather];
+    const bgTarget = new THREE.Color(p.bg);
+    scene.background.lerp(bgTarget, dt*1.5);
+    scene.fog.color.lerp(bgTarget, dt*1.5);
+    scene.fog.near += (p.fogNear - scene.fog.near)*dt*1.5;
+    scene.fog.far  += (p.fogFar  - scene.fog.far )*dt*1.5;
+    sun.intensity += (p.sunIntensity - sun.intensity)*dt*1.5;
+
+    rainParticles.visible = state.weather==='rain';
+    snowParticles.visible = state.weather==='snow';
+    if(rainParticles.visible){
+      const arr = rainParticles.geometry.attributes.position.array;
+      for(let i=0;i<arr.length;i+=3){
+        arr[i+1] -= dt*38;
+        if(arr[i+1] < 0) arr[i+1] = 40;
+      }
+      rainParticles.position.set(bike.position.x, 0, bike.position.z);
+      rainParticles.geometry.attributes.position.needsUpdate = true;
+    }
+    if(snowParticles.visible){
+      const arr = snowParticles.geometry.attributes.position.array;
+      for(let i=0;i<arr.length;i+=3){
+        arr[i+1] -= dt*3;
+        arr[i] += Math.sin(arr[i+1]*0.5)*dt*0.4;
+        if(arr[i+1] < 0) arr[i+1] = 40;
+      }
+      snowParticles.position.set(bike.position.x, 0, bike.position.z);
+      snowParticles.geometry.attributes.position.needsUpdate = true;
+    }
+  }
+
+  function updatePhysics(dt){
+    const profile = weatherProfiles[state.weather];
+    const grip = profile.grip;
+
+    const accelInput = (keys['KeyW']||keys['ArrowUp']) ? 1 : 0;
+    const brakeInput = (keys['KeyS']||keys['ArrowDown']) ? 1 : 0;
+    const hardBrake = keys['Space'] ? 1 : 0;
+    const steerInput = ((keys['KeyD']||keys['ArrowRight'])?1:0) - ((keys['KeyA']||keys['ArrowLeft'])?1:0);
+
+    // ---------- GEAR LOGIC ----------
+    state.shiftCooldown = Math.max(0, state.shiftCooldown - dt);
+
+    // auto-shift only when not in manual mode, or reset manual if neutral
+    if(!state.manualGear || state.gear === 0){
+      if(accelInput && state.gear === 0) state.gear = 1;
+      if(!accelInput && state.speed < 0.5) state.gear = 0;
+      if(state.gear >= 1){
+        if(state.speed >= gearUpSpeeds[state.gear] && state.gear < 6) state.gear++;
+        else if(state.speed < gearDownSpeeds[state.gear] && state.gear > 1) state.gear--;
+      }
+    } else {
+      // in manual: still auto-drop to N when stopped
+      if(state.speed < 0.3 && !accelInput) { state.gear = 0; state.manualGear = false; }
+    }
+
+    // torque multiplier from gear ratio — lower gear = more torque, less top speed
+    const ratio = state.gear <= 0 ? (state.gear === -1 ? 2.8 : 0) : gearRatios[state.gear];
+    const torqueMult = ratio / gearRatios[1]; // normalised to 1st gear
+    const accel = 16 * torqueMult * (0.4 + 0.6*grip);
+    const brakeDecel = 20 * (0.35 + 0.65*grip) + hardBrake*14*(0.3+0.7*grip);
+
+    if(accelInput && state.gear !== 0) state.speed += accel*dt;
+    if(brakeInput || hardBrake) state.speed -= brakeDecel*dt;
+    // rolling resistance
+    state.speed -= state.speed*0.25*dt;
+    state.speed = Math.max(0, Math.min(state.speed, profile.maxSpeed));
+
+    // HUD gear indicator
+    const gearEl = document.getElementById('gear-value');
+    gearEl.textContent = state.gear === 0 ? 'N' : state.gear === -1 ? 'R' : state.gear;
+    gearEl.style.color = state.gear === 0 ? '#c084fc' : state.gear === -1 ? '#f87171' : state.gear <= 2 ? '#4ade80' : state.gear <= 4 ? '#facc15' : '#fb923c';
+
+    // steering: higher speed + lower grip => more lateral slip (drift), wider turning radius
+    const steerAuthority = 1.4 * grip + 0.3;
+    const targetSteer = steerInput * steerAuthority;
+    state.steer += (targetSteer - state.steer) * Math.min(1, dt*4);
+
+    const slipFactor = (1-grip) * (state.speed/profile.maxSpeed);
+    state.lateralSlip += (state.steer*slipFactor*0.6 - state.lateralSlip) * Math.min(1, dt*2);
+
+    const turnRate = (state.steer*0.9 + state.lateralSlip*0.4) * (Math.min(state.speed, 24)*0.12);
+    state.heading += turnRate * dt;
+
+    const dx = Math.sin(state.heading) * state.speed * dt;
+    const dz = Math.cos(state.heading) * state.speed * dt;
+    bike.position.x += dx;
+    bike.position.z -= dz;
+
+    // keep near road corridor gently (soft guardrail so demo stays rideable)
+    bike.position.x = Math.max(-9, Math.min(9, bike.position.x));
+
+    bike.rotation.y = state.heading + state.lateralSlip*0.5;
+    bike.rotation.z = -state.steer*0.12 + (accelInput ? -0.03 : 0);
+
+    // wheel spin — axle runs along local X (see makeWheel comment), so
+    // rolling rotation must be applied on the X axis to look like rolling.
+    const spinDelta = (state.speed / 0.36) * dt;
+    frontWheelGrp.rotation.x -= spinDelta;
+    rearWheelGrp.rotation.x  -= spinDelta;
+
+    // engine sound
+    updateEngineSound(state.speed, accelInput, state.gear);
+
+    // camera chase — pulls back and widens FOV as speed rises, the classic
+    // racing-game "sense of speed" trick
+    const speedRatio = state.speed / profile.maxSpeed;
+    const camDist = 6.5 + speedRatio*3.5, camHeight = 3.2 + speedRatio*0.9;
+    const camTargetX = bike.position.x - Math.sin(state.heading)*camDist;
+    const camTargetZ = bike.position.z + Math.cos(state.heading)*camDist;
+    camera.position.x += (camTargetX - camera.position.x)*Math.min(1,dt*3.5);
+    camera.position.z += (camTargetZ - camera.position.z)*Math.min(1,dt*3.5);
+    camera.position.y += (camHeight - camera.position.y)*Math.min(1,dt*3.5);
+    camera.lookAt(bike.position.x, 1.1, bike.position.z);
+    const targetFov = 62 + speedRatio*16;
+    camera.fov += (targetFov - camera.fov)*Math.min(1, dt*3);
+    camera.updateProjectionMatrix();
+
+    const vignette = document.getElementById('speed-vignette');
+    if(vignette) vignette.style.opacity = (speedRatio*0.55).toFixed(2);
+
+    sun.position.set(bike.position.x+60, 90, bike.position.z+30);
+    sun.target.position.copy(bike.position);
+    scene.add(sun.target);
+
+    // mode logic
+    const mp = modeProfiles[state.mode];
+    state.elapsed += dt;
+    if(mp.drainRate>0){
+      state.stamina = Math.max(0, state.stamina - mp.drainRate*dt*(0.5+state.speed/profile.maxSpeed));
+    }
+    if(mp.showTimer){
+      state.raceTime = Math.max(0, state.raceTime - dt);
+    }
+
+    // HUD
+    document.getElementById('speed-value').textContent = Math.round(state.speed*3.6);
+    document.getElementById('grip-value').textContent = Math.round(grip*100)+'%';
+    document.getElementById('condition-fill').style.width = (grip*100)+'%';
+    const gripColor = grip>0.85 ? '#ffb347' : grip>0.6 ? '#3ea8ff' : '#eef3f7';
+    document.getElementById('condition-fill').style.background = gripColor;
+    document.getElementById('grip-value').style.color = gripColor;
+
+    const reserveEl = document.getElementById('reserve-value');
+    if(mp.showTimer){
+      const t = state.raceTime;
+      reserveEl.textContent = Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+    } else if (mp.drainRate>0){
+      reserveEl.textContent = Math.round(state.stamina)+'%';
+    } else {
+      reserveEl.textContent = '∞';
+    }
+  }
+
+  function animate(){
+    requestAnimationFrame(animate);
+    const dt = Math.min(0.05, clock.getDelta());
+    updatePhysics(dt);
+    updateWeatherVisuals(dt);
+    renderer.render(scene, camera);
+  }
+  updateStatusLine();
+  animate();
+})();
+</script>
+</body>
+</html>
